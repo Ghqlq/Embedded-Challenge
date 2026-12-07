@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <Adafruit_TinyUSB.h>
 #include "classifier.h"
+#include "synapsense_ble.h"
 MotionClassifier classifier;
 #define SAMPLING_RATE 50
 #define IMU_I2C_ADDRS 0x6A
@@ -31,6 +32,7 @@ void setup() {
     while (1);
   }
   Serial.println("**** IMU Initialized ****");
+  SetupBLE();
 }
 
 void loop() {
@@ -133,7 +135,8 @@ void acquireSample(){
     sampleCount++;
   }
   if (classifier.update(buffer, writeIdx, sampleCount)) {
-    Serial.println("Repeated motion detected");
+      Serial.println("Repeated motion detected");
+      sendSeizureAlert();
   }
 
   static unsigned int ledSamples = 0;
