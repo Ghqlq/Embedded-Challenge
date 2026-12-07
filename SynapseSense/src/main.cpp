@@ -1,22 +1,14 @@
 #include <Arduino.h>
 #include <Wire.h>
+#include <Adafruit_TinyUSB.h>
+#include "classifier.h"
+MotionClassifier classifier;
 #define SAMPLING_RATE 50
 #define IMU_I2C_ADDRS 0x6A
 
 const uint32_t sample_period = (1000000/SAMPLING_RATE) ; // (microseconds)
 const uint32_t window = 4 ; // length of time (s) for collecting data for classification
 const uint32_t num_samples = window * SAMPLING_RATE; // num of samples to collect for classification
-uint32_t sampleSince = 0; // new samples since last classification
-
-struct Sample { 
-  uint32_t timestamp;
-  float ax;
-  float ay;
-  float az;
-  float gx;
-  float gy;
-  float gz;
-};
 
 Sample buffer[num_samples]; // buffer for storing samples
 uint32_t writeIdx = 0; // index for writing to buffer
@@ -25,10 +17,13 @@ uint32_t sampleCount = 0; // num of samples collected
 void SetupIO(); // IMU 
 bool SetupIMU(); // IMU regs
 void acquireSample(); // IMU data
-void classifyWindow(); // classification
 
 void setup() {
   Serial.begin(115200); // 115200 baud rate
+  pinMode(LED_BLUE, OUTPUT);
+  pinMode(LED_RED, OUTPUT);
+  digitalWrite(LED_BLUE, HIGH);  // off
+  digitalWrite(LED_RED, HIGH);   // off
   SetupIO();
   Wire1.begin();
   if (!SetupIMU()) {
@@ -137,15 +132,29 @@ void acquireSample(){
   if (sampleCount < num_samples){
     sampleCount++;
   }
-  //Overlapping window
-  sampleSince++;
-  // if buffer full & enough samples collected
-  if ((sampleCount == num_samples) && (sampleSince >= SAMPLING_RATE)){ 
-    classifyWindow();
-    sampleSince = 0;
+  if (classifier.update(buffer, writeIdx, sampleCount)) {
+    Serial.println("Repeated motion detected");
   }
-}
 
-void classifyWindow() {
- // deliverable 4
+  static unsigned int ledSamples = 0;
+  ledSamples = (ledSamples + 1) % SAMPLING_RATE;
+// Blink blue while monitoring. Show solid red when repeated motion is detected.
+  if (classifier.active()) {
+    digitalWrite(LED_BLUE, HIGH);  // blue off
+    digitalWrite(LED_RED, LOW);    // red on
+  } else {
+    digitalWrite(LED_RED, HIGH);   // red off
+    digitalWrite(LED_BLUE, ledSamples < SAMPLING_RATE / 2 ? LOW : HIGH);
+  }
+  // Show that sensor readings are coming in
+  static unsigned int readings = 0;
+  if (++readings == SAMPLING_RATE) {
+    readings = 0;
+    Serial.print("Live accel (g): ");
+    Serial.print(sample.ax, 2);
+    Serial.print(", ");
+    Serial.print(sample.ay, 2);
+    Serial.print(", ");
+    Serial.println(sample.az, 2);
+  }
 }
