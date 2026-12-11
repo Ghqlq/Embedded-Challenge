@@ -1,5 +1,6 @@
 #include "classifier.h"
 #include <cmath>
+#include <arduinoFFT.h>
 
 namespace {
 constexpr float SWING_G = 0.30f;
@@ -13,9 +14,80 @@ float acceleration(const Sample& sample, int axis) {
     if (axis == 1) return sample.ay;
     return sample.az;
 }
+
+void measurePeaks(const Sample* buffer, size_t oldest, int axis,
+                  float baseline, MotionWindow& result) {
+    constexpr size_t fftSize = 256;
+    static_assert(WINDOW_SAMPLES <= fftSize, "Window too long for FFT");
+
+    static float real[fftSize];
+    static float imag[fftSize];
+    static float weights[WINDOW_SAMPLES];
+    static float weightSum = 0;
+    static ArduinoFFT<float> fft(real, imag, fftSize, SAMPLE_RATE_HZ);
+
+    // Calculate the Hann window once. It softens the ends of the recording.
+    if (weightSum == 0) {
+        for (size_t i = 0; i < WINDOW_SAMPLES; ++i) {
+            const float angle = 6.2831853f * i / (WINDOW_SAMPLES - 1);
+            weights[i] = 0.5f - 0.5f * std::cos(angle);
+            weightSum += weights[i];
+        }
+    }
+
+    result = {};
+    result.axis = axis;
+
+    // Use the 200 real readings and fill the last 56 entries with zeros.
+    for (size_t i = 0; i < fftSize; ++i) {
+        real[i] = 0;
+        imag[i] = 0;
+        if (i >= WINDOW_SAMPLES) continue;
+
+        const Sample& s = buffer[(oldest + i) % WINDOW_SAMPLES];
+        const float change = acceleration(s, axis) - baseline;
+        const float swingG = std::fabs(change);
+
+        if (swingG > result.peakAccelG) {
+            result.peakAccelG = swingG;
+            result.peakTimeUs = s.timestamp;
+        }
+
+        real[i] = change * weights[i];
+    }
+
+    fft.compute(FFTDirection::Forward);
+    fft.complexToMagnitude();
+
+    // Compare each frequency bin with its neighbors.
+    for (size_t bin = 1; bin < fftSize / 2; ++bin) {
+        if (real[bin] <= real[bin - 1] || real[bin] < real[bin + 1]) {
+            continue;
+        }
+
+        const float hz = static_cast<float>(bin * SAMPLE_RATE_HZ) / fftSize;
+        const float amplitudeG = 2.0f * real[bin] / weightSum;
+
+        // Keep the three strongest local peaks.
+        size_t pos = 0;
+        while (pos < result.peakCount &&
+               result.peaks[pos].amplitudeG >= amplitudeG) {
+            ++pos;
+        }
+        if (pos == 3) continue;
+
+        if (result.peakCount < 3) ++result.peakCount;
+        for (size_t j = result.peakCount - 1; j > pos; --j) {
+            result.peaks[j] = result.peaks[j - 1];
+        }
+
+        result.peaks[pos] = {static_cast<uint16_t>(bin), hz, amplitudeG};
+    }
+}
 }
 
-bool hasRepeatedMotion(const Sample* buffer, size_t count, size_t oldest) {
+bool hasRepeatedMotion(const Sample* buffer, size_t count, size_t oldest, MotionWindow* result) 
+    {
     if (buffer == nullptr || count != WINDOW_SAMPLES || oldest >= count) {
         return false;
     }
@@ -92,8 +164,12 @@ bool hasRepeatedMotion(const Sample* buffer, size_t count, size_t oldest) {
     const float meanGap = gapSum / gapCount;
     const float variance = gapSquares / gapCount - meanGap * meanGap;
     const float allowedSpread = MAX_GAP_SPREAD * meanGap;
-    return variance <= allowedSpread * allowedSpread;
+    if (variance > allowedSpread * allowedSpread) return false;
+
+    if (result != nullptr) {
+        measurePeaks(buffer, oldest, strongestAxis, baseline, *result);
 }
+return true;}
 
 bool MotionClassifier::update(const Sample* buffer, size_t writeIdx, size_t sampleCount) {
     if (buffer == nullptr || sampleCount != WINDOW_SAMPLES || writeIdx >= WINDOW_SAMPLES) {
@@ -106,7 +182,9 @@ bool MotionClassifier::update(const Sample* buffer, size_t writeIdx, size_t samp
     }
     skipSamples = CHECK_EVERY - 1;
 
-    if (hasRepeatedMotion(buffer, sampleCount, writeIdx)) {
+if (hasRepeatedMotion(buffer, sampleCount, writeIdx, &windowResult)) 
+    {
+        ++windowsLogged;
         clearWindows = 0;
         const bool justStarted = !inEvent;
         inEvent = true;
