@@ -21,6 +21,7 @@ static void disconnect_callback(uint16_t conn_handle,
 void SetupBLE() {
 
     // Initialize Bluetooth
+    Bluefruit.autoConnLed(false);  // main.cpp controls the blue LED
     Bluefruit.begin();
     Bluefruit.setTxPower(4);
     Bluefruit.setName("SynapSense");
