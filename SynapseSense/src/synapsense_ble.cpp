@@ -21,7 +21,7 @@ static void disconnect_callback(uint16_t conn_handle,
 void SetupBLE() {
 
     // Initialize Bluetooth
-    Bluefruit.autoConnLed(false);  // main.cpp controls the blue LED
+    Bluefruit.autoConnLed(false);  
     Bluefruit.begin();
     Bluefruit.setTxPower(4);
     Bluefruit.setName("SynapSense");
@@ -111,16 +111,22 @@ bool sendBLEMessage(const char* message) {
 
     return sent;
 }
-
-// Send suspected seizure alert with timestamp
-bool sendSeizureAlert() {
-
+bool sendSeizureAlert(uint32_t durationMs) {
     char message[21];
 
-    unsigned long eventTime = millis() / 1000;
+    snprintf(message, sizeof(message),
+             "SEIZURE? T=%lus",
+             (unsigned long)(durationMs / 1000));
+
+    return sendBLEMessage(message);
+}
+
+bool sendSeizureEnd(uint32_t durationMs) {
+    char message[21];
 
     snprintf(message, sizeof(message),
-             "SEIZURE? T=%lus", eventTime);
+             "EVENT END T=%lus",
+             (unsigned long)(durationMs / 1000));
 
     return sendBLEMessage(message);
 }

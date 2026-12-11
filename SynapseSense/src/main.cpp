@@ -139,16 +139,36 @@ void acquireSample(){
   static float strongestSwingG = 0;
   static uint32_t strongestTimeMs = 0;
   static float strongestWindowHz = 0;
+  
+  static uint32_t lastNotificationMs = 0;
+  const uint32_t notificationInterval = 5000;
 
   const bool wasActive = classifier.active();
   const uint32_t previousWindow = classifier.windowNumber();
 
   if (classifier.update(buffer, writeIdx, sampleCount)) {
-    ++eventId;
-    startedMs = millis();
-    strongestSwingG = 0;
-    Serial.println("Repeated motion detected");
-    sendSeizureAlert();
+      ++eventId;
+      startedMs = millis();
+      strongestSwingG = 0;
+
+      lastNotificationMs = startedMs;
+
+      Serial.println("Repeated motion detected");
+
+      // Send initial alert immediately
+      sendSeizureAlert(0);
+  }
+
+  // Send duration updates while event is active
+  if (classifier.active()) {
+      uint32_t now = millis();
+
+      if (now - lastNotificationMs >= notificationInterval) {
+
+          sendSeizureAlert(now - startedMs);
+
+          lastNotificationMs = now;
+      }
   }
 
   // A new four-second window passed the motion checks.
@@ -200,6 +220,7 @@ void acquireSample(){
     Serial.print(strongestTimeMs);
     Serial.print(" rhythm_at_peak_hz=");
     Serial.println(strongestWindowHz, 2);
+    sendSeizureEnd(durationMs);
   }
 
   static unsigned int ledSamples = 0;
