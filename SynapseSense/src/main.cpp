@@ -134,9 +134,72 @@ void acquireSample(){
   if (sampleCount < num_samples){
     sampleCount++;
   }
+  static uint32_t eventId = 0;
+  static uint32_t startedMs = 0;
+  static float strongestSwingG = 0;
+  static uint32_t strongestTimeMs = 0;
+  static float strongestWindowHz = 0;
+
+  const bool wasActive = classifier.active();
+  const uint32_t previousWindow = classifier.windowNumber();
+
   if (classifier.update(buffer, writeIdx, sampleCount)) {
-      Serial.println("Repeated motion detected");
-      sendSeizureAlert();
+    ++eventId;
+    startedMs = millis();
+    strongestSwingG = 0;
+    Serial.println("Repeated motion detected");
+    sendSeizureAlert();
+  }
+
+  // A new four-second window passed the motion checks.
+  if (classifier.windowNumber() != previousWindow) 
+  {
+    const MotionWindow& w = classifier.lastWindow();
+    const uint32_t ageUs = micros() - w.peakTimeUs;
+    const uint32_t peakMs = millis() - ageUs / 1000;
+
+    // Save the strongest swing across all flagged windows in this event.
+    if (w.peakAccelG > strongestSwingG) {
+      strongestSwingG = w.peakAccelG;
+      strongestTimeMs = peakMs;
+      strongestWindowHz = w.peakCount ? w.peaks[0].hz : 0;
+    }
+
+    Serial.print("event=");
+    Serial.print(eventId);
+    Serial.print(" axis=");
+    Serial.print("XYZ"[w.axis]);
+    Serial.print(" peak_ms=");
+    Serial.print(peakMs);
+    Serial.print(" peak_g=");
+    Serial.print(w.peakAccelG, 3);
+
+    for (size_t i = 0; i < w.peakCount; ++i) 
+    {
+      Serial.print(" | bin=");
+      Serial.print(w.peaks[i].bin);
+      Serial.print(" hz=");
+      Serial.print(w.peaks[i].hz, 2);
+      Serial.print(" amp_g=");
+      Serial.print(w.peaks[i].amplitudeG, 3);
+    }
+    Serial.println();
+  }
+
+  // Print one summary when the alert ends.
+  if (wasActive && !classifier.active()) {
+    const uint32_t durationMs = millis() - startedMs;
+
+    Serial.print("event_end=");
+    Serial.print(eventId);
+    Serial.print(" duration_ms=");
+    Serial.print(durationMs);
+    Serial.print(" strongest_g=");
+    Serial.print(strongestSwingG, 3);
+    Serial.print(" peak_ms=");
+    Serial.print(strongestTimeMs);
+    Serial.print(" rhythm_at_peak_hz=");
+    Serial.println(strongestWindowHz, 2);
   }
 
   static unsigned int ledSamples = 0;
